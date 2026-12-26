@@ -167,7 +167,7 @@ under `DEFAULTS`.
 |---|---|---|
 | Claude Code | `claude plugin update project-wiki@project-wiki` | `claude plugin uninstall project-wiki@project-wiki` |
 | Codex | `codex plugin marketplace upgrade project-wiki` | `codex plugin remove project-wiki@project-wiki`, then `codex plugin marketplace remove project-wiki` |
-| Hermes | `hermes plugins update project-wiki` | `hermes plugins remove project-wiki` |
+| Hermes | type `/plugins update` in Hermes; it updates all your plugins | `hermes plugins remove project-wiki` |
 | any other | in the clone `git pull`, then `python3 tool/wiki.py --root /path/to/your/project update` | delete the clone |
 
 After an update the skill `update` brings the project's copy of the tool and the how-to along. What you changed by hand, the tool or the how-to above its
