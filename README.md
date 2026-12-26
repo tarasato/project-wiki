@@ -7,12 +7,12 @@ the same pages through the project's own copy of the script.
 
 ## Install
 
-| Agent | In a shell | Then, in your repository |
+| Agent | In a shell | Then start the agent in your repository and type |
 |---|---|---|
 | Claude Code | `claude plugin install project-wiki --marketplace tarasato/project-wiki` | `/project-wiki:init` |
 | Codex | `codex plugin marketplace add tarasato/project-wiki`, then `codex plugin add project-wiki@project-wiki` | `$project-wiki:init` |
 | Hermes | `hermes plugins install tarasato/project-wiki --enable`; restart a Hermes that is running | `/project-wiki:init`; in a chat see [Hermes](#hermes) |
-| any other | clone this repository; in it `python3 tool/wiki.py --root /path/to/your/project init` | see [other agents](#other-agents) |
+| any other | clone this repository; in it `python3 tool/wiki.py --root /path/to/your/project init` | nothing; see [other agents](#other-agents) |
 
 At the prompt of Claude Code it is `/plugin install project-wiki --marketplace tarasato/project-wiki`.
 
@@ -100,8 +100,10 @@ session's context until it is needed.
 - `$project-wiki:init` sets a wiki up, `$project-wiki:update` brings the project's copy of the tool along. Both start only when you name them.
 - There is no `/project-wiki` and no pane. Ask Codex what is open, or run `python3 wiki/wiki.py open`; `tree`, `find`, `show` and the others work the same way.
 - Codex shows its model the names of skills and not what they are for. Let `init` write its few lines into `AGENTS.md`: they are what leads Codex to the wiki.
-- Its sandbox lets the tool read and write the pages, and keeps `.git` closed: it asks you for each commit, and for the `pre-push` hook. Without the network `new` says
-  that the number it took may be taken.
+- In a project that you told Codex to trust, its sandbox lets the tool read and write the pages. It keeps `.git` closed: Codex asks you for each git command that
+  writes, such as a commit or the `git mv` of an old list, and for the `pre-push` hook.
+- For the same reason `new` cannot fetch there, and says that the number it took may be taken. Where several work at once, let Codex run `git fetch` outside the
+  sandbox first, or run `new` there.
 
 ## Hermes
 
@@ -110,13 +112,23 @@ session's context until it is needed.
 - It reads the project in whose folder Hermes was started. In a chat that is the folder that `terminal.cwd` in Hermes' `config.yaml` names.
 - In a terminal `/project-wiki:init` and `/project-wiki:update` start the two skills. In a chat write to the agent: "Load the skill project-wiki:init and do
   what it says."
-- **Whoever may write to your bot can read the pages with this command.** It changes nothing.
+- **Whoever may write to your bot can read the pages with this command.** It changes nothing, and it reads this one repository: of those that `beside` in the
+  settings names it shows no commits.
 
 ## Other agents
 
-The tool, `wiki/wiki.py`, and the rules, `wiki/HOWTO.md`, are files of your project, so an agent needs no plugin to use them, only to be told: put the lines
-under "The wiki" in [skills/init/SKILL.md](skills/init/SKILL.md) into the file of instructions that it reads, mostly `AGENTS.md`. If Claude Code works there
-too, `CLAUDE.md` takes that file in with the line `@AGENTS.md`.
+The tool, `wiki/wiki.py`, and the rules, `wiki/HOWTO.md`, are files of your project, so an agent needs no plugin to use them, only to be told. Put these lines
+into the file of instructions that it reads, mostly `AGENTS.md`:
+
+```
+## The wiki
+- What this project knows and has to do stands in `wiki/`: todos, research, designs, decisions, the log. Read `wiki/HOWTO.md` before you write a page.
+- Before you plan or say what is left: `python3 wiki/wiki.py open`. Before you research or decide something: `python3 wiki/wiki.py find WORDS`.
+- The page of a todo goes into the commit of its work. After the commit and before a push: `python3 wiki/wiki.py check`.
+- `TODO.md` and the indexes are made by `python3 wiki/wiki.py pin`, never by hand.
+```
+
+If Claude Code works there too, `CLAUDE.md` takes that file in with the line `@AGENTS.md`.
 
 ## Several agents at once
 
@@ -155,6 +167,7 @@ under `DEFAULTS`.
 | Claude Code | `claude plugin update project-wiki@project-wiki` | `claude plugin uninstall project-wiki@project-wiki` |
 | Codex | `codex plugin marketplace upgrade project-wiki` | `codex plugin remove project-wiki@project-wiki`, then `codex plugin marketplace remove project-wiki` |
 | Hermes | `hermes plugins update project-wiki` | `hermes plugins remove project-wiki` |
+| any other | in the clone `git pull`, then `python3 tool/wiki.py --root /path/to/your/project update` | delete the clone |
 
 After an update the skill `update` brings the project's copy of the tool and the how-to along. What you changed by hand, the tool or the how-to above its
 marker, is left and named. Without the plugin the pages stay, and so does the project's copy of the tool, which works by itself. To remove the wiki too, delete
@@ -171,7 +184,7 @@ its folder, the open list, the lines in `CLAUDE.md` or `AGENTS.md` and the `pre-
 ## What it needs
 
 - One of the agents, or none. Tried with Claude Code 2.1.352, whose older versions may not have `/project-wiki` and the pane, with Codex 0.180.0 and with
-  Hermes 0.23.1.
+  Hermes 0.23.1. In these two the installation, the command and the tool were tried; no model has worked with the skills there yet.
 - Python 3.9 or newer, nothing beside its standard library, and git. Linux, macOS or Windows.
 
 MIT license. Changes: [CHANGELOG.md](CHANGELOG.md).

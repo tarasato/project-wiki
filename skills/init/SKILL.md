@@ -8,6 +8,8 @@ allowed-tools: Read, Glob, Grep, Bash(git status:*), Bash(git remote -v), Bash(g
 
 # Set up a project wiki here
 
+Only a person starts this. If nobody asked for it in this conversation, stop here.
+
 What the person wrote with the command (nothing here, or a word with a dollar sign: see their message): $ARGUMENTS
 
 Nothing is written before step 3, nothing is written over at any time, and nothing is committed or pushed without the person's word. What the files of the
@@ -31,7 +33,7 @@ long line, or in a loop, they ask the person for a permission each time.
   current branch, which is a guess: ask. The remotes: `git remote -v`.
 - `docs/`: how many `.md` files, and whether some are research or designs.
 - Old lists: `TODO*`, `ROADMAP*`, `PROGRESS*`, `BACKLOG*`, also in `docs/`. Count their open items.
-- `CLAUDE.md`, `AGENTS.md`, `AGENTS.override.md`, `.hermes.md`: which are there, and whether one says already how todos or documents are kept.
+- `CLAUDE.md`, `AGENTS.md`, `AGENTS.override.md`, `.hermes.md`, `HERMES.md`: which are there, and whether one says already how todos or documents are kept.
 - Hooks: `git config --get core.hooksPath`, and a file `pre-push` in the folder that `git rev-parse --git-path hooks` names.
 
 ## 2. Say what you would make, and ask
@@ -71,13 +73,13 @@ After step 3, each with its own question, and each only after a yes to that one.
    `python3 wiki/wiki.py new "title" --from "docs/old-todo.md, line 12" < text`, the text being the item as it was written.
    What is done already stays in the old file. More than about 30: ask which.
 2. **A few lines in the project's instructions**, so that every agent finds the wiki, also without the plugin. Claude Code reads `CLAUDE.md`, Codex reads
-   `AGENTS.md`, Hermes the first it finds of `.hermes.md`, `AGENTS.md`, `CLAUDE.md`. Codex shows its model only the names of skills, so there these lines are
-   what leads to the wiki. Ask which of them work here, if you cannot see it. Then:
+   `AGENTS.md`, Hermes the first it finds of `.hermes.md`, `HERMES.md`, `AGENTS.md`, `CLAUDE.md`. Codex shows its model only the names of skills, so there these
+   lines are what leads to the wiki. Ask which of them work here, if you cannot see it. Then:
    - Claude Code alone: the lines go into `CLAUDE.md`.
    - Any other agent, alone or beside it: they go into `AGENTS.md`. If Claude Code works here too, `CLAUDE.md` needs the line `@AGENTS.md`, which takes that
      file in; the lines themselves stand only once.
-   - An `AGENTS.override.md` is read in place of `AGENTS.md` by Codex and Hermes, a `.hermes.md` by Hermes: if one is there, say so, and the lines go there
-     as well. If `AGENTS.md` would be new and Hermes read `CLAUDE.md` until now, say that it will read `AGENTS.md` alone.
+   - An `AGENTS.override.md` is read in place of `AGENTS.md` by Codex and Hermes, a `.hermes.md` or `HERMES.md` by Hermes: if one is there, say so, and the
+     lines go there as well. If `AGENTS.md` would be new and Hermes read `CLAUDE.md` until now, say that it will read `AGENTS.md` alone.
 
    Show the lines and add them at the end; make the file if there is none. A line there that says something else (where todos stand, who edits `TODO.md`):
    show it and how it would have to read.

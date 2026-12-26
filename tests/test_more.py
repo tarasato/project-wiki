@@ -395,7 +395,65 @@ class SettingsTest(Project):
         self.commit("Todo 1: page")
         self.assertRegex(self.out("show", "1"), r"\nserver [0-9a-f]{8} .* Todo 1 \(here\) part 1: the hinge\n")
         with mock.patch.dict(os.environ, {"MY_SERVER": os.path.join(self.top, "nowhere")}):
-            self.assertIn("server: not looked at", self.out("show", "1"))
+            self.assertIn("server: not looked at\n", self.out("show", "1"))
+        self.assertIn("server: not looked at\n", self.out("--no-beside", "show", "1"))
+        self.assertIn("server 1: git -C ../server log --oneline HEAD", self.out("changed", "--since", "2000-01-01"))
+        self.assertIn("server: not looked at\n", self.out("--no-beside", "changed", "--since", "2000-01-01"))
+
+
+class OddTest(Project):
+    """What nobody writes by accident, and somebody else may: a wiki can come from anywhere."""
+
+    def setUp(self):
+        super().setUp()
+        self.start()
+        self.out("new", "A lock", "--from", "the plan")
+        self.out("new", "A bell", "--from", "the plan")
+        self.out("decide", "A brass bell", "--at", "2030-03-04 10:20", "--todos", "2", text="Yes.")
+        self.commit("Todo 1: page: a lock, and todo 2: a bell")
+
+    def test_a_number_with_more_digits_than_python_reads(self):
+        number, bell = "9" * 5000, "wiki/00xx/0002-a-bell.md"
+        self.assertEqual(w.todos_named("todo %s and todo %s" % (number, "9" * 19)), [])
+        self.assertEqual([n.numbers for n in w.todos_named("todos 12, %s and 14" % number)], [{12}])
+        self.assertEqual(w.subject_names("Todo 1 part %s-%s: x" % (number, number)), w.subject_names("Todo 1: x"))
+        self.write({bell: self.read(bell) + "\nSee todo %s.\n" % number, "wiki/plan.md": self.read("wiki/plan.md") + "\n1. todo %s\n" % number,
+                    "wiki/decisions/2030-03-04.md": self.read("wiki/decisions/2030-03-04.md").replace("Todos: 2.", "Todos: %s." % number)})
+        self.commit("Todo 2: page: a number")
+        self.git("commit", "-q", "--allow-empty", "-F", os.path.join(self.root, "wiki", "plan.md"))   # a subject with it, too
+        for args in (("show", "1"), ("show", "1", "--refs"), ("list", "--json"), ("tree",), ("decisions", "--todo", "1"), ("changed", "--since", "HEAD~2"), ("pin",)):
+            with self.subTest(args):
+                self.out(*args, code=1 if args == ("decisions", "--todo", "1") else 0)
+        self.write({bell: self.read(bell) + "\n## Parts\n\n- [ ] part %s: the rope\n" % number})
+        self.assertIn(bell, self.refused("open"))
+        self.assertIn(bell, self.refused("changed", "--since", "HEAD"))
+
+    def test_a_day_before_all_commits_and_one_behind_them(self):
+        """Git knows no commit before 1970, and Python not every day there."""
+        for zone in ("", "+14:00", "-12:00"):
+            self.write({"wiki/settings.json": json.dumps(dict({"project_wiki": 1}, **({"utc_offset": zone} if zone else {})))})
+            for day in ("0001-01-01", "1900-01-01", "1970-01-01", "1970-01-02", "2000-01-01"):
+                with self.subTest(day=day, zone=zone):
+                    self.assertIn("\n\nnew todos: 2 (todo 2)\n", self.out("changed", "--since", day))
+                    self.assertIn("no commit before " + day, self.refused("changed", "--since", "HEAD", "--until", day))
+            for day in ("2900-01-01", "9999-12-31"):
+                with self.subTest(day=day, zone=zone):
+                    self.assertIn("nothing changed in the wiki", self.out("changed", "--since", day))
+
+    def test_a_pattern_that_python_does_not_take(self):
+        for pattern in ("(", "x{9999999999999}", "(" * 5000 + ")" * 5000):
+            self.assertIn("decisions --grep: ", self.refused("decisions", "--grep", pattern, code=2))
+
+    def test_an_old_text_that_is_not_in_the_clone(self):
+        path = "wiki/00xx/0001-a-lock.md"
+        self.commit("Todo 1: page: more", {path: self.read(path) + "\nMore.\n"})
+        blob = self.git("rev-parse", "HEAD~1:" + path).strip()
+        file = os.path.join(self.root, ".git", "objects", blob[:2], blob[2:])
+        os.chmod(file, 0o600)
+        os.remove(file)
+        with mock.patch.object(w, "TEXTS", {}):   # what the commands before this one have read
+            self.assertIn("this clone was made without all the old texts", self.refused("changed", "--since", "HEAD~1"))
+            self.assertIn("nothing changed", self.out("changed", "--since", "HEAD"))
 
 
 class WorkspaceTest(Project):
@@ -1275,6 +1333,11 @@ class ToolTest(unittest.TestCase):
             path = os.path.join(skills, name, "agents", "openai.yaml")
             is_told = os.path.isfile(path) and "\npolicy:\n  allow_implicit_invocation: false\n" in w.read_file(path)
             self.assertEqual("\ndisable-model-invocation: true\n" in text, is_told, name)
+
+    def test_the_lines_for_agents_are_the_same_in_both_places(self):
+        with open(os.path.join(TOOL, "..", "README.md"), encoding="utf-8") as f, open(os.path.join(TOOL, "..", "skills", "init", "SKILL.md"), encoding="utf-8") as g:
+            lines = [re.search(r"(?ms)^( *)```\n\1(## The wiki\n.*?)^\1```$", text) for text in (f.read(), g.read())]
+        self.assertEqual(*(m.group(2).replace("\n" + m.group(1), "\n") for m in lines))
 
     def test_the_how_to_has_only_the_names_that_are_filled_in(self):
         text = w.read_file(os.path.join(TOOL, "HOWTO.md"))

@@ -7,6 +7,8 @@ allowed-tools: Read, Bash(git status --short), Bash(git diff --stat)
 
 # Bring the wiki of this project to the version of the plugin
 
+Only a person starts this. If nobody asked for it in this conversation, stop here.
+
 The project has its own copy of the tool and of `HOWTO.md`, so that agents, hooks and machines without the plugin work too. This brings both to the
 version of the plugin. The pages are not touched.
 

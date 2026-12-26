@@ -94,7 +94,7 @@ CLOSED = ("done", "dropped")
 HEADS = ("Task", "Conditions", "Parts", "Record", "Record 2", "Limits", "Options", "Readings", "See also", "Before the migration")
 
 WORD = r"[A-Za-z0-9][A-Za-z0-9_./-]*"
-KEY = r"(?:\d+[a-z]?|[a-z]\d*)"   # 3, 3b, b, b2
+KEY = r"(?:\d{1,9}[a-z]?|[a-z]\d{0,9})"   # 3, 3b, b, b2
 HASH = r"(?:[0-9a-f]{64}|[0-9a-f]{7,40})"   # 64 digits: a repository of sha256
 
 
@@ -301,12 +301,13 @@ counts as finished: the branch as the remote has it; HEAD while this clone has n
 Commit = collections.namedtuple("Commit", "hash date subject")
 
 
-def place_of(root):
+def place_of(root, others=True):
+    """Without `others` the repositories beside it count as not there."""
     beside, branch = {}, S.counted
     for b in S.beside:
         path = os.environ.get(b.env) if b.env else None
         path = path or (os.path.join(root, b.path) if b.path else repository_above(root))
-        beside[b.name] = os.path.normpath(path) if path and os.path.exists(os.path.join(path, ".git")) else None
+        beside[b.name] = os.path.normpath(path) if path and others and os.path.exists(os.path.join(path, ".git")) else None
     try:
         if not is_shallow(root) and not git(root, "for-each-ref", "--count=1", "refs/remotes/" + S.remote).strip():
             branch = "HEAD"
@@ -513,7 +514,10 @@ def read_revision(repo, rev):
             if what.split(" ")[1] == "blob" and is_read(path):
                 blobs.append((path, what.split(" ")[2]))
     new = sorted({blob for _, blob in blobs} - set(TEXTS))
-    TEXTS.update(zip(new, read_blobs(repo, new)))
+    texts = read_blobs(repo, new)
+    if None in texts:   # git was not to fetch them, or could not
+        raise Stop("this clone was made without all the old texts, and they did not come: git fetch --refetch --no-filter brings them")
+    TEXTS.update(zip(new, texts))
     tree.update((path, TEXTS[blob]) for path, blob in blobs)
     return tree
 
@@ -1037,7 +1041,7 @@ def part_order(key):
 
 # ---- numbers in words, and the subjects of commits
 
-ONE = r"(?!\d{4}-\d\d-\d\d)\d+"   # a date ends a list: "todo 12, 2030-03-04"
+ONE = r"(?!\d{4}-\d\d-\d\d)\d{1,18}(?!\d)"   # a date ends a list: "todo 12, 2030-03-04"; more digits are no number of a todo
 NUMBER_LIST = ONE + r"(?:\s*(?:(?:,|/|and|to|-|\u2013)\s*)+" + ONE + r")*"   # one way alone to read each blank: with two, a row of dashes takes hours
 SAID = re.compile(r"\b[Tt]odos? (" + NUMBER_LIST + r")")
 PART_KEY = KEY + r"(?![A-Za-z0-9])"
@@ -1096,11 +1100,12 @@ def named_in(text):
 def find_number(span, number):
     """{line: (whether it stands there in words, the offset)} of the lines of a span that name todo `number`: "todo 12", or 12 alone."""
     out, words = {}, named_in(span.text)
+    in_words = {at for named in words for at in range(named.start, named.end)}
     for named in words:
         if number in named.numbers:
             out.setdefault(line_at(span, named.start), (True, named.start))
     for m in re.finditer(alone(number), span.text) if str(number) in span.text else ():
-        if not any(w.start <= m.start() < w.end for w in words):
+        if m.start() not in in_words:
             out.setdefault(line_at(span, m.start()), (False, m.start()))
     return out
 
@@ -1223,7 +1228,7 @@ def entry_line(path, entry):
 def check_stamp(stamp):
     """Stops unless this is a day and a time that exist, as `2030-03-04 10:20`."""
     try:
-        good = datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M").strftime("%Y-%m-%d %H:%M") == stamp
+        good = datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M").isoformat(" ", "minutes") == stamp
     except ValueError:
         good = False
     if not good:
@@ -1804,7 +1809,7 @@ def commit_lines(place, number, part=None):
         except Stop:
             found = [] if repo == place.root and place.branch == "HEAD" else None   # nothing is committed yet
         if found is None:
-            out.append("%s: not looked at, no %s here" % (name, S.counted))
+            out.append("%s: not looked at%s" % (name, ", no %s here" % S.counted if repo else ""))
         else:
             out += ["%s %s %s %s" % (name, c.hash[:8], c.date, c.subject) for c in found]
     return out
@@ -1973,7 +1978,7 @@ def cmd_decisions(place, args):
     if args.grep:
         try:
             wanted = re.compile(args.grep, re.IGNORECASE)
-        except re.error as e:
+        except (re.error, OverflowError, RecursionError) as e:
             raise WrongUse("decisions --grep: %s" % e) from None
         found = [(p, e) for p, e in found if any(wanted.search(s.text) for s in spans(e.title + "\n" + e.text, fences=True))]
     groups = [("", found)]
@@ -2222,7 +2227,10 @@ def end_of(place, when, first=False):
     With `first` there may be none before it: then all that there is came since."""
     if re.fullmatch(r"\d{4}-\d\d-\d\d(?: \d\d:\d\d)?", when):
         stamp = check_stamp(when if " " in when else when + " 00:00")
-        second = int(datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=S.zone).timestamp()) - 1
+        try:
+            second = int(datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=S.zone).timestamp()) - 1
+        except (ValueError, OverflowError, OSError):   # not every system reckons before 1970, and none beyond the years 1 and 9999
+            second = -1 if stamp < "1971" else 2 ** 40
         commit = last_commit(place.root, second)
         if not commit and not first:
             raise Stop("no commit before %s" % stamp)
@@ -2236,8 +2244,8 @@ def end_of(place, when, first=False):
 
 
 def last_commit(repo, second):
-    """The last commit of HEAD that is not younger than a second since 1970; "" when all of them are."""
-    return git(repo, "rev-list", "-1", "--min-age=%d" % second, "HEAD").strip()
+    """The last commit of HEAD that is not younger than a second since 1970; "" when all of them are. Git knows none before 1970, and would take HEAD for it."""
+    return git(repo, "rev-list", "-1", "--min-age=%d" % second, "HEAD").strip() if second >= 0 else ""
 
 
 def made_at(repo, commit):
@@ -2979,7 +2987,7 @@ def check_plan(side):
         for span in side.texts.get(path, []):
             named, plain = named_in(span.text), re.sub(CODE_SPAN.pattern + r"|\A\s*\d+(?=[.)] )", lambda c: " " * len(c.group()), span.text)   # nor the number of a list
             found = [(n.start, number) for n in named for number in n.numbers]
-            found += [(m.start(), int(m.group())) for m in (re.finditer(alone(r"[1-9]\d\d+"), plain) if S.bare_numbers else ())
+            found += [(m.start(), int(m.group())) for m in (re.finditer(alone(r"[1-9]\d{2,17}"), plain) if S.bare_numbers else ())
                       if not any(n.start <= m.start() < n.end for n in named)]
             for at, number in sorted(found):
                 if number not in side.numbers:
@@ -2989,7 +2997,7 @@ def check_plan(side):
 def check_closed(side):
     """17 at a pin: a todo that is done or dropped has no place in the plan any more. Nobody's push is told: the plan has one writer."""
     for span in side.texts.get(S.plan, []):
-        m = re.match(r"\d+\. \[?todo (\d+)\b", span.text)
+        m = re.match(r"\d+\. \[?todo (\d{1,18})\b", span.text)
         page = side.wiki.todos.get(int(m.group(1))) if m else None
         if page and page.head["status"] in CLOSED:
             yield finding("W", "17", S.plan, span.line, "todo %s is %s and still has a place" % (m.group(1), page.head["status"]))
@@ -3518,6 +3526,7 @@ def parser():
     top = argparse.ArgumentParser(prog=ME, description=__doc__.replace("wiki.py", ME), formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     top.add_argument("--version", action="version", version="project-wiki " + VERSION)
     top.add_argument("--root", metavar="DIR", help="the top of the repository; without it the folder above the one that this file lies in")
+    top.add_argument("--no-beside", action="store_true", help="read nothing of the other repositories that `beside` in the settings names")
     subs = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     def command(name, run, text, writes=False, reads_text=False):
@@ -3664,7 +3673,7 @@ def main(argv=None, root=ROOT):
             raise Stop("the settings of the wiki are gone, and without them no push can be checked: put its settings.json back") if isinstance(e, NoWiki) else e
         args.text = read_input(args.command == "pre-push") if args.reads_text else ""   # before anything is read: it may take its time
         with only_writer(root) if args.writes else contextlib.nullcontext():
-            return args.run(place_of(root), args) or 0
+            return args.run(place_of(root, not args.no_beside), args) or 0
     except (Stop, WrongUse, OSError) as e:
         if args.command == "pre-push" and isinstance(e, Stop):
             e = Stop("%s (%s)" % (e, AROUND))

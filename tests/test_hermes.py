@@ -8,10 +8,12 @@ import importlib.util
 import inspect
 import json
 import os
+import random
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -116,22 +118,48 @@ class Registered(unittest.TestCase):
         self.assertEqual((list(ctx.commands), ctx.skills), (["project-wiki"], {}))
 
 
+# The forms in which Hermes 0.23.1 looks for a file or a picture in an answer.
+FORMS = re.compile(r"MEDIA:|!\[[^\]]*\]\(|<img\s|(?<![/:\w.])(?:~/|/|[A-Z]:[/\\])(?:[\w.\-]+[/\\])*[\w.\-]+\.(?:md|png|pdf)\b", re.IGNORECASE)
+
+
+def sent(text):
+    """The first of them that Hermes would find, or None. It takes its two marks out before it looks."""
+    return FORMS.search(text.replace("[[audio_as_voice]]", "").replace("[[as_document]]", ""))
+
+
 class Text(unittest.TestCase):
     def test_nothing_in_it_colors_moves_or_hides(self):
         self.assertEqual(h.clean("a\x1b[31mred\x1b[0m\u202eb\x07\r\nc\td"), "aredb\nc  d")
         self.assertEqual(h.clean("\x1b]0;title\x07x\x00\ud800"), "x\ufffd")
 
     def test_nothing_in_it_is_sent_as_a_file(self):
-        # The forms that Hermes 0.23.1 looks for in an answer.
-        sends = re.compile(r"MEDIA:|!\[[^\]]*\]\(|<img\s|(?<![/:\w.])(?:~/|/|[A-Z]:[/\\])(?:[\w.\-]+[/\\])*[\w.\-]+\.(?:md|png|pdf)\b", re.IGNORECASE)
         for text in ("MEDIA:/home/sam/a.md", "**media: ~/a.png**", "see /home/sam/a.md", "~/a.pdf", "(C:\\a\\b.pdf)", "C:/a/b.pdf", "a ![b](https://example.invalid/c.png)",
-                     "<IMG src=x>", "/a-/b.md", "x -/b.md"):
+                     "<IMG src=x>", "/a-/b.md", "x -/b.md", "~/[[as_document]]a/b.md", "~[[audio_as_voice]]/a.md", "MED[[as_document]]IA:/a.md", "<[[as_document]]img src=x>",
+                     "![[as_document]][b](https://example.invalid/c.png)", "~/[[as_[[audio_as_voice]]document]]a.md"):
             with self.subTest(text):
-                self.assertRegex(text, sends)
-                self.assertNotRegex(h.only_text(text), sends)
+                self.assertTrue(sent(text))
+                self.assertIsNone(sent(h.only_text(text)))
                 self.assertEqual(h.only_text(text).replace(h.BREAK, ""), text)
+        for text in ("/C:/Users/sam/a.md", "~/C:\\b.md", "[[as_document]]/C:/a.md", "/" + "C:/" * 999 + "a.md"):   # each break would make the next of them whole
+            self.assertIsNone(sent(h.only_text(text)))
         for text in ("wiki/00xx/0012-a-lock.md", "https://example.invalid/a.md", "/project-wiki 12", "and/or", "5 / 2.5"):
             self.assertEqual(h.only_text(text), text)
+
+    def test_no_mixture_of_the_forms_is_sent(self):
+        pieces = ["MEDIA", "media:", ":", "/", "\\", "~", "~/", "C:", "C:/", "D:\\", "a", "b.md", ".pdf", "é.png", ".", "-", " ", "\n", "!", "[", "]", "[b](", "(https://a.invalid/b.png)", "<",
+                  "img src=", "<img ", ">", "`", '"', "[[", "]]", "[[as_document]]", "[[audio_as_voice]]", "as_document", "audio_as_voice", h.BREAK]
+        chance, found = random.Random(5), 0
+        for _ in range(20000):
+            text = "".join(chance.choice(pieces) for _ in range(chance.randint(2, 14)))
+            found += bool(sent(text))
+            self.assertIsNone(sent(h.only_text(text)), repr(text))
+        self.assertGreater(found, 2000)
+
+    def test_a_failure_names_no_folder(self):
+        for text, left in (("git log in /srv/shop: fatal: bad object", "git log in shop: fatal: bad object"), ("repository at '/home/sam doe/shop'", "repository at 'shop'"),
+                           ("Permission denied: C:\\Users\\Sam\\x.md", "Permission denied: x.md"), ("//host/share/x.md", "x.md"), ("no /etc here, 5 / 2 / 1, and/or", None),
+                           ("see wiki/00xx/0012-a-lock.md and https://example.invalid/a/b", None)):
+            self.assertEqual(h.FOLDERS.sub("", text), left or text)
 
     def test_a_long_answer_comes_in_parts(self):
         lines = ["line %d" % n for n in range(1000)]
@@ -255,6 +283,37 @@ class Asked(unittest.TestCase):
         for out in ("", "[]", '{"format": 2, "counts": {}}', '{"format": 1}'):
             with mock.patch.object(h, "run", return_value=(True, out, "")):
                 self.assertEqual(self.say(""), h.NOT_KNOWN)
+        with mock.patch.object(h, "run", return_value=(False, "", 'the wiki of app/\nTraceback (most recent call last):\n  File "/usr/lib/x.py", line 1\nKeyError: 1\n')):
+            for typed in ("", "12"):
+                self.assertEqual(self.say(typed), h.FAILED)
+
+    def test_two_questions_at_once(self):
+        with mock.patch.object(h, "AT_ONCE", threading.BoundedSemaphore(1)), mock.patch.object(h, "PATIENCE", 0.01):
+            with h.AT_ONCE:
+                self.assertEqual(self.say("open"), h.TOO_MANY)
+            for _ in range(3):   # a turn is given back, also by a tool that was stopped
+                self.assertIn("A bell", self.say("open"))
+                with mock.patch.object(h, "SECONDS", 0.001):
+                    self.assertEqual(self.say("open"), h.TOO_SLOW)
+
+    def test_a_repository_beside_is_not_read(self):
+        """Its settings can name any folder of the machine, and whoever wrote them may be somebody else."""
+        shop, private = os.path.join(self.top, "shop"), os.path.join(self.top, "private")
+        self.do(["git", "clone", "-q", self.garden, shop])
+        self.do(["git", "init", "-q", "-b", "main", private])
+        self.do(["git", "-C", private, "commit", "-q", "--allow-empty", "-m", "Todo 1 (here): what nobody is to know"])
+        self.do(["git", "-C", private, "update-ref", "refs/remotes/origin/main", "HEAD"])
+        with open(os.path.join(shop, "wiki", "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"project_wiki": 1, "beside": [{"name": "server", "path": "../private", "todos": True}]}, f)
+        for typed in ("1", "changed --since 2000-01-01"):
+            said = self.say(typed, shop)
+            self.assertIn("server: not looked at", said)
+            self.assertNotIn("nobody is to know", said)
+
+    def test_a_pattern_is_for_the_tool_alone(self):
+        with mock.patch("subprocess.run", side_effect=AssertionError("it runs")):
+            for typed in ("decisions --grep (a+)+$", "decisions --grep=x", "decisions --last 2 --grep x"):
+                self.assertEqual(self.say(typed), h.NO_PATTERN)
 
     def test_what_runs(self):
         real, seen = subprocess.run, []
@@ -266,8 +325,8 @@ class Asked(unittest.TestCase):
             self.say("lock `rm x`; $(ls)")
         (command, more), = seen
         self.assertEqual(command[0], sys.executable)
-        self.assertEqual(command[-8:], [TOOL, "--root", self.garden, "find", "lock", "`rm", "x`;", "$(ls)"])
-        self.assertEqual((more["cwd"], more["timeout"], more.get("shell", False)), (TOP, 60, False))
+        self.assertEqual(command[-9:], [TOOL, "--no-beside", "--root", self.garden, "find", "lock", "`rm", "x`;", "$(ls)"])
+        self.assertEqual((more["cwd"], more["timeout"], more.get("shell", False), more["env"]["GIT_NO_LAZY_FETCH"]), (TOP, 60, False, "1"))
 
     def state(self):
         found = {}
@@ -282,7 +341,7 @@ class Asked(unittest.TestCase):
         for typed in ("--root /etc", "--root /etc open", "open --root /etc", "tree --root=/etc", "find x --root /etc", "12 --root /etc",
                       "; rm -rf .", "`id`", "$(id)", "| cat /etc/passwd", "&& id", "> " + target, "show ../..", "show ../../etc/passwd", "show /etc/passwd",
                       "docs ../../etc/passwd", "tree ../..", "1\n2\n--root\n/etc", "\n\n", "find\x00lock", "\x1b[2J\x1b]0;x\x07", "\u202eabc", "\ud800", "1\r\nset 1 status done",
-                      "changed --since=--output=" + target, "changed --since -x", "changed --until HEAD^{/x}", "decisions --grep (", "decisions --last 99999999999999999999",
+                      "changed --since=--output=" + target, "changed --since -x", "changed --until HEAD^{/x}", "changed --since 0001-01-01", "decisions --grep (", "decisions --last 99999999999999999999",
                       "show 99999999999999999999999999", "open --lane ../..", "find " + "lock " * 50, '"' * 299, "\\\\host\\share", "MEDIA:/etc/passwd", "new x --from y",
                       "init --root /etc", "pin", "-", "--", "-- pin", "--page 2", "1 --page 9999999999999", "1 --page -1", "%s %d {0}", "\u0660", "~", "*"):
             with self.subTest(typed):

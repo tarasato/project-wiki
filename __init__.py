@@ -7,11 +7,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SECONDS = 60
 MOST_TYPED = 300
+AT_ONCE = threading.BoundedSemaphore(2)   # so many tools run at the same time, however many people ask
+PATIENCE = 5   # seconds that a question waits for its turn
 # A chat takes 4096 letters in one message (Telegram, WhatsApp), and what its formatting adds counts too. A longer answer comes in parts.
 PART = 3000
 
@@ -26,7 +29,7 @@ HELP = """`/project-wiki 12`: page 12 (`12/3`: its part 3)
 `/project-wiki show NAME`: a document or a day by a part of its name
 `/project-wiki parked`: what lies on branches and is not finished"""
 
-START = ("That is a skill, and only you start it. In Hermes in a terminal type /project-wiki:{0}. "
+START = ("That is a skill, and it starts only when you ask for it. In Hermes in a terminal type /project-wiki:{0}. "
          "In a chat write to the agent: Load the skill project-wiki:{0} and do what it says.")
 NO_WIKI = "This project has no wiki yet. /project-wiki init says how to make one."
 NO_FOLDER = "Hermes has no folder for this chat. `terminal.cwd` in its config.yaml names one."
@@ -34,6 +37,9 @@ NO_REPOSITORY = "The folder of this chat is not in a git repository, and a wiki 
 NO_ANSWER = "project-wiki: the tool could not be started."
 TOO_SLOW = "project-wiki: the tool took longer than %d seconds and was stopped." % SECONDS
 TOO_LONG = "That is too long: at most %d letters." % MOST_TYPED
+TOO_MANY = "project-wiki: other questions are being answered. Ask again in a moment."
+FAILED = "project-wiki: the tool failed on this. In a terminal it says why."
+NO_PATTERN = "--grep works only with the tool itself, in a terminal: there are patterns that keep it busy for hours."
 NOT_KNOWN = "project-wiki: the tool answered in a form that this version does not know."
 
 # ---- what was typed
@@ -70,9 +76,12 @@ def skill_meant(typed):
 ESCAPES = re.compile("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)?|[@-Z\\\\-_])")
 CONTROLS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 HALVES = re.compile("[\ud800-\udfff]")
-# Hermes sends the file or the picture that an answer names in one of these forms, so a sign without width breaks them: the answer stays text.
-SENDS = re.compile(r"media(?=:)|!(?=\[)|<(?=img)|(?<![/:\w.])(?:~/|/|[A-Z]:[/\\])(?=[\w.-]\S*\.\w)", re.IGNORECASE)
+# Hermes sends the file or the picture that an answer names in one of these forms, so a sign without width breaks them: the answer stays text. Its two marks in
+# brackets are among them because it takes them out before it looks, and what stood on both sides of one would then be a form that is whole.
+SENDS = re.compile(r"media(?=:)|!(?=\[)|<(?=img)|\[\[(?=(?:as_document|audio_as_voice)\]\])|(?<![/:\w.])(?:~/|/|[A-Z]:[/\\])(?=[\w.-]\S*\.\w)", re.IGNORECASE)
 BREAK = "\u200b"
+# The folders in front of a name.
+FOLDERS = re.compile(r"(?<![\w.:/\\~-])(?:[A-Z]:)?[/\\]{1,2}(?=[^\s/\\])(?:[^/\\:,;'\"\n]+[/\\])+", re.IGNORECASE)
 
 
 def clean(text):
@@ -81,7 +90,11 @@ def clean(text):
 
 
 def only_text(text):
-    return SENDS.sub(lambda found: found.group() + BREAK, text)
+    while True:   # what stands behind a break can be one of the forms because of it: `/C:/a.md`
+        broken = SENDS.sub(lambda found: found.group() + BREAK, text)
+        if broken == text:
+            return text
+        text = broken
 
 
 def parts_of(text):
@@ -131,14 +144,15 @@ def top_of(folder):
 
 def run(top, args):
     """(whether it went well, what the tool printed, its errors). It starts in the plugin's folder: Windows looks for a program in the current folder
-    first, and a file that lies in the project is never to be run."""
+    first, and a file that lies in the project is never to be run. It reads this one repository, and git brings nothing for it from elsewhere."""
     if not sys.executable:
         raise NoAnswer(NO_ANSWER)
-    command = [sys.executable, "-I", "-B", "-X", "utf8", os.path.join(HERE, "tool", "wiki.py"), "--root", top] + args
+    command = [sys.executable, "-I", "-B", "-X", "utf8", os.path.join(HERE, "tool", "wiki.py"), "--no-beside", "--root", top] + args
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
     # Files and no pipes: a git that outlives a stopped tool would hold a pipe open, and Hermes would wait for it.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            code = subprocess.run(command, cwd=HERE, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=SECONDS,
+            code = subprocess.run(command, cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=SECONDS,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
         except subprocess.TimeoutExpired:
             raise NoAnswer(TOO_SLOW) from None
@@ -153,12 +167,19 @@ def run(top, args):
 
 def ask(top, args):
     """What the tool says. A failure names no folder of the machine: a chat may have readers who are not to know them."""
-    good, out, err = run(top, args)
+    if not AT_ONCE.acquire(timeout=PATIENCE):
+        raise NoAnswer(TOO_MANY)
+    try:
+        good, out, err = run(top, args)
+    finally:
+        AT_ONCE.release()
     if re.match(r"\S+: .*\bno wiki\b", err, re.IGNORECASE):
         raise NoAnswer(NO_WIKI)
+    if re.search(r"^Traceback \(most recent call last\):", err, re.MULTILINE):
+        raise NoAnswer(FAILED)
     err = re.sub(r"\Athe wiki of .*/\r?\n", "", err)   # which repository of a workspace is meant is said to agents, who then work in it
     if not good:
-        err = err.replace(HERE + os.sep, "").replace(top, os.path.basename(top) or top)
+        err = FOLDERS.sub("", err.replace(HERE + os.sep, "").replace(top, os.path.basename(top) or top))
     return good, out, err
 
 
@@ -187,6 +208,8 @@ def reply(typed, folder):
     args = arguments_of(typed)
     if args == "help":
         return HELP
+    if any(word.split("=")[0] == "--grep" for word in args):
+        return NO_PATTERN
     try:
         top = top_of(folder)
         if not args:
