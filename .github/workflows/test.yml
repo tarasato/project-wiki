@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.tests }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -18,8 +18,7 @@ jobs:
         # Ubuntu 24.04: newer ones have no ready Python 3.9 here.
         os: [ubuntu-24.04, macos-latest, windows-latest]
         python: ["3.9", "3.14"]
-    env:
-      PYTHONUTF8: "1"
+        tests: [test_wiki, test_more]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -31,7 +30,5 @@ jobs:
         run: |
           python --version
           git --version
-      - name: Tests of the tool
-        run: python -B tests/test_wiki.py -v
-      - name: Tests of what is new
-        run: python -B tests/test_more.py -v
+      - name: Run them
+        run: python -B tests/${{ matrix.tests }}.py -v

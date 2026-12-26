@@ -423,7 +423,7 @@ class WorkspaceTest(Project):
         self.git("add", "-A", root=os.path.join(self.root, "app"))
         self.git("commit", "-q", "-m", "Todo 1: a lock, and todo 2: a bell", root=os.path.join(self.root, "app"))
         self.assertIn("0 errors", self.out("check"))
-        self.assertIn("1.0.0", self.out("update"))
+        self.assertIn(w.VERSION, self.out("update"))
         self.assertNotIn("wiki", os.listdir(self.root))
 
     def test_a_submodule(self):
@@ -1131,6 +1131,9 @@ class WindowsTest(Project):
         self.assertIn('title: "\u039a\u03bb\u03b5\u03b9\u03b4\u03af"', run.stdout.decode("utf-8"))
         self.assertIn("\n\u00fc\n", run.stdout.decode("utf-8"))
         self.assertNotIn(b"\r", run.stdout)
+        run = subprocess.run(call + ["docs", "\u03bb"], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
+        self.assertIn("\u03bb", run.stderr.decode("utf-8"))
+        self.assertTrue(run.stderr.endswith(b"\n") and b"\r" not in run.stderr, run.stderr)
 
     def test_without_a_lock_on_files(self):
         self.start()

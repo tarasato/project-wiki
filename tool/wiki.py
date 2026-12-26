@@ -434,8 +434,24 @@ def size(text):
     return len(as_bytes(text))
 
 
+PATIENCE = 5   # seconds
+
+
+def patiently(do):
+    """Does it. Windows refuses a file for as long as another program has it open, a reader or one that looks for viruses: there it is tried again
+    for a while."""
+    end = time.monotonic() + PATIENCE
+    while True:
+        try:
+            return do()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= end:
+                raise
+            time.sleep(0.05)
+
+
 def read_file(path):
-    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+    with patiently(lambda: open(path, encoding="utf-8", errors="surrogateescape", newline="")) as f:
         return f.read()
 
 
@@ -517,7 +533,7 @@ def write_files(root, files):
             with open(part, "x", encoding="utf-8", errors="surrogateescape", newline="") as f:
                 is_mine = True
                 f.write(text)
-            os.replace(part, os.path.join(folder, name))
+            patiently(lambda: os.replace(part, os.path.join(folder, name)))
         except BaseException as e:
             if is_mine and os.path.exists(part):
                 os.remove(part)
@@ -3664,10 +3680,10 @@ class Shown:
 
 
 def as_program(run):
-    """Runs `run` as the program, with text in and out that is UTF-8 with plain line ends on every system."""
+    """Runs `run` as the program, with text in and out, messages too, that is UTF-8 with plain line ends on every system."""
     if hasattr(signal, "SIGPIPE"):
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # `show 12 | head` ends without a complaint
-    for stream in (sys.stdin, sys.stdout):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         if stream is not None:
             stream.reconfigure(encoding="utf-8", errors="surrogateescape", **({} if stream is sys.stdin else {"newline": "\n"}))
     sys.stdout, sys.stderr = [Shown(stream) if stream is not None and stream.isatty() else stream for stream in (sys.stdout, sys.stderr)]

@@ -610,8 +610,10 @@ class TreeTest(Folder):
         self.write({"wiki/.obsidian/x.md": "no\n"})
         folder, revision = r.read_folder(self.app), r.read_revision(self.app, "HEAD")
         want = {p: t for p, t in self.FILES.items() if p not in ("docs/b.png", "app/x.py")}
-        self.assertEqual(dict(folder), want)
         self.assertEqual(dict(revision), want)
+        if os.name == "nt":   # there git may have given every file its line ends, so none is read with them
+            want = {p: r.plain_ends(t) for p, t in want.items()}
+        self.assertEqual(dict(folder), want)
         self.assertEqual(revision.paths, set(self.FILES))
         self.assertEqual(folder.paths, set(self.FILES) - {"app/x.py"})
         with self.assertRaises(r.Stop):
@@ -665,10 +667,30 @@ class WriteTest(Folder):
                 self.assertEqual([e.title for e in r.read_entries(self.read(path))], ["entry B", "entry A"])
 
     def test_one_writer_at_a_time(self):
+        self.git("init", "-q")   # Windows has the lock in git's own folder
         calls = [subprocess.Popen([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, %r); import wiki as r; sys.exit(r.main(sys.argv[1:], %r))" % (
             os.path.dirname(SCRIPT), self.app), "part", "118", str(n), "--add", "part %d" % n], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) for n in range(1, 13)]
         self.assertEqual([c.wait() for c in calls], [0] * 12)
         self.assertEqual(len(r.read_page(self.PATH, self.read(self.PATH)).parts), 12)
+
+    def test_a_file_that_another_program_has_open(self):
+        """Windows refuses it for as long as that lasts, so there it is tried again for a while. Elsewhere a refusal is one."""
+        real, denied = os.replace, PermissionError(13, "Access is denied")
+        for system, refusals, patience in (("nt", 2, 5), ("nt", 2, 0), ("posix", 1, 5)):
+            left = [denied] * refusals
+
+            def replace(*args):
+                if left:
+                    raise left.pop()
+                real(*args)
+            with self.subTest((system, patience)), mock.patch.object(r.os, "name", system), mock.patch.object(r, "PATIENCE", patience), mock.patch.object(r.os, "replace", replace):
+                if system == "nt" and patience:
+                    r.write_files(self.app, {self.PATH: "it is written\n"})
+                else:
+                    with self.assertRaisesRegex(r.Stop, "^%s cannot be written: Access is denied$" % self.PATH):
+                        r.write_files(self.app, {self.PATH: "it is not\n"})
+        self.assertEqual(self.read(self.PATH), "it is written\n")
+        self.assertEqual(os.listdir(os.path.join(self.app, "wiki/01xx")), ["0118-a.md"])
 
     @unittest.skipUnless(r.fcntl, "no flock on this system")
     def test_it_does_not_wait_for_ever(self):
