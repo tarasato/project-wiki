@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 try:
@@ -873,6 +874,7 @@ class PushTest(Project):
                     self.assertIn(why, self.push("HEAD:refs/heads/" + branch, 1))
                 self.push("HEAD:refs/heads/side")
 
+    @unittest.skipIf(os.name == "nt", "a socket is no standard input on Windows")
     def test_what_git_says_does_not_come(self):
         """A hook that is started by another program may have a socket there. What comes on it is read; silence lets no push through."""
         ours, theirs = socket.socketpair()
@@ -1134,6 +1136,19 @@ class WindowsTest(Project):
         run = subprocess.run(call + ["docs", "\u03bb"], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
         self.assertIn("\u03bb", run.stderr.decode("utf-8"))
         self.assertTrue(run.stderr.endswith(b"\n") and b"\r" not in run.stderr, run.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "elsewhere the shell of an agent gives a socket, which another test asks")
+    def test_a_pipe_that_stays_open(self):
+        """As the shell of an agent gives it: nothing comes on it, and it does not end. Text that is late is waited for."""
+        self.start()
+        call = [sys.executable, "-B", os.path.join(self.root, "wiki", "wiki.py")]
+        with subprocess.Popen(call + ["new", "A lock", "--from", "the plan"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
+            self.assertEqual(run.stdout.read(), b"wiki/00xx/0001-a-lock.md\n")   # it ends although nobody has closed its input
+            self.assertIn(b"no text came on standard input", run.stderr.read())
+        with subprocess.Popen(call + ["new", "A bell", "--from", "the plan"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as run:
+            time.sleep(2)
+            run.communicate(b"It is late.\n")
+        self.assertIn("It is late.", self.read("wiki/00xx/0002-a-bell.md"))
 
     def test_without_a_lock_on_files(self):
         self.start()

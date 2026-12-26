@@ -1569,16 +1569,31 @@ def made_files(tree, wiki=None):
 
 # ---- the commands on a page
 
+def comes(stream, seconds):
+    """Whether something comes on a socket, on Windows on a pipe, within so many seconds, be it only its end."""
+    if os.name != "nt":
+        return bool(select.select([stream], [], [], seconds)[0])
+    import ctypes   # Windows has no `select` for a pipe
+    there, handle, end = ctypes.c_ulong(), ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno())), time.monotonic() + seconds
+    while ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(there), None) and not there.value:   # behind the end it fails
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def read_input(from_git=False):
     """What was piped in or comes from a file. A keyboard is not read. A socket is when something comes on it: the one that an agent's shell gives its
-    programs may stay open for ever with nothing on it. What git's hook gets (`from_git`) has to come: without it a push would go unasked."""
+    programs may stay open for ever with nothing on it. On Windows that is a pipe, which may also be somebody's who needs a moment for the first word.
+    What git's hook gets (`from_git`) has to come: without it a push would go unasked."""
     if sys.stdin is None:
         return ""
     try:
         mode = os.fstat(sys.stdin.fileno()).st_mode
     except OSError:
         mode = stat.S_IFREG   # text that lies in memory, as the tests give it
-    if stat.S_ISSOCK(mode) and not select.select([sys.stdin], [], [], 10 if from_git else 1)[0]:
+    may_be_silent = stat.S_ISSOCK(mode) or os.name == "nt" and stat.S_ISFIFO(mode)
+    if may_be_silent and not comes(sys.stdin, 10 if from_git else 5 if os.name == "nt" else 1):
         if from_git:
             raise Stop("nothing came on standard input, where git says what is pushed")
         print(ME + ": no text came on standard input", file=sys.stderr)
