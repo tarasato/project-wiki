@@ -113,7 +113,8 @@ session's context until it is needed.
 - In a terminal `/project-wiki:init` and `/project-wiki:update` start the two skills. In a chat write to the agent: "Load the skill project-wiki:init and do
   what it says."
 - **Whoever may write to your bot can read the pages with this command.** It changes nothing, and it reads this one repository: of those that `beside` in the
-  settings names it shows no commits.
+  settings names it shows no commits. In a project of somebody else look at the wiki's `settings.json` first, and at `.git` if it did not come by `git clone`: they
+  say which folders and which commits are read.
 
 ## Other agents
 

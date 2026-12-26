@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -93,7 +94,7 @@ class Registered(unittest.TestCase):
 
     def test_the_command_and_the_skills(self):
         ctx = Context()
-        with mock.patch("subprocess.run", side_effect=AssertionError("something runs before it is asked for")):
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("something runs before it is asked for")):
             h.register(ctx)
         self.assertEqual(list(ctx.commands), ["project-wiki"])
         self.assertEqual(sorted(ctx.skills), sorted(os.listdir(os.path.join(TOP, "skills"))))
@@ -240,6 +241,7 @@ class Asked(unittest.TestCase):
         self.assertIn("A second lock", said)
         self.assertIn("\u9320 red, MEDIA" + h.BREAK + ":/etc/a.md", said)
         self.assertIn("A second lock", self.say("lock door"))
+        self.assertIn("A second lock", self.say("MEDIA" + h.BREAK + ":/etc/a.md"))   # copied from an answer
 
     def test_the_parts_of_a_long_page(self):
         first, second = self.say("2"), self.say("2 --page 2")
@@ -251,13 +253,14 @@ class Asked(unittest.TestCase):
         self.assertNotIn("The next one", self.say("2 --page 9999"))
 
     def test_the_skills_are_named_and_nothing_runs(self):
-        with mock.patch("subprocess.run", side_effect=AssertionError("it runs")):
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("it runs")):
             self.assertIn("Load the skill project-wiki:init", self.say("init a shop for clocks"))
             self.assertIn("/project-wiki:update", self.say("update"))
 
     def test_without_a_wiki_a_repository_or_a_folder(self):
         self.assertEqual(self.say("open", self.plain), h.NO_WIKI)
         self.assertEqual(self.say("", self.plain), h.NO_WIKI)
+        self.assertIn("nothing holds", self.say('"no wiki"'))
         with mock.patch.object(h.os.path, "lexists", return_value=False):   # the temporary folder may lie in a repository
             self.assertEqual(self.say("open", self.none), h.NO_REPOSITORY)
         for folder in ("", os.path.join(self.top, "gone")):
@@ -287,6 +290,26 @@ class Asked(unittest.TestCase):
             for typed in ("", "12"):
                 self.assertEqual(self.say(typed), h.FAILED)
 
+    def test_a_stopped_tool_leaves_nothing_behind(self):
+        """What the tool has started ends with it. This one starts a program that writes a letter into a file, again and again."""
+        plugin, beats = os.path.join(self.top, "plugin"), os.path.join(self.top, "beats")
+        os.makedirs(os.path.join(plugin, "tool"))
+        beat = "import time\nwhile True:\n    with open(%r, 'a') as f:\n        f.write('x')\n    time.sleep(0.05)\n" % beats
+        with open(os.path.join(plugin, "tool", "wiki.py"), "w", encoding="utf-8") as f:
+            f.write("import subprocess, sys\nsubprocess.run([sys.executable, '-c', %r])\n" % beat)
+        with mock.patch.object(h, "HERE", plugin), mock.patch.object(h, "SECONDS", 5):
+            self.assertEqual(self.say("open"), h.TOO_SLOW)
+        size = os.path.getsize(beats)
+        self.assertGreater(size, 0)
+        time.sleep(1)
+        self.assertEqual(os.path.getsize(beats), size)
+
+    def test_a_very_long_answer_is_not_read_whole(self):
+        with mock.patch.object(h, "MOST_READ", 40):
+            said = self.say("2")
+        self.assertIn("There is more", said)
+        self.assertLess(len(said), 120)
+
     def test_two_questions_at_once(self):
         with mock.patch.object(h, "AT_ONCE", threading.BoundedSemaphore(1)), mock.patch.object(h, "PATIENCE", 0.01):
             with h.AT_ONCE:
@@ -310,23 +333,45 @@ class Asked(unittest.TestCase):
             self.assertIn("server: not looked at", said)
             self.assertNotIn("nobody is to know", said)
 
+    def test_a_repository_above_is_not_taken(self):
+        """A folder `.git` that git does not take for one: it looks further up then, and what it finds there is somebody else's."""
+        outer = os.path.join(self.top, "outer")
+        self.do(["git", "init", "-q", "-b", "main", outer])
+        self.do(["git", "-C", outer, "commit", "-q", "--allow-empty", "-m", "Todo 1: what nobody is to know"])
+        os.makedirs(os.path.join(outer, "garden", ".git"))
+        self.do([sys.executable, "-c", "import shutil, sys; shutil.copytree(*sys.argv[1:])", os.path.join(self.garden, "wiki"), os.path.join(outer, "garden", "wiki")])
+        said = self.say("1", os.path.join(outer, "garden"))
+        self.assertIn("here: not looked at", said)
+        self.assertNotIn("nobody is to know", said)
+
+    def test_a_failure_does_not_name_the_home_folder(self):
+        home = os.path.join(self.top, "O'Brien, Ann")
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+            for told in (home, home.replace(os.sep, "/")):
+                with mock.patch.object(h, "run", return_value=(False, "", "wiki.py: Permission denied: %s\n" % told)):
+                    self.assertEqual(self.say("open"), "wiki.py: Permission denied: ~")
+
     def test_a_pattern_is_for_the_tool_alone(self):
-        with mock.patch("subprocess.run", side_effect=AssertionError("it runs")):
-            for typed in ("decisions --grep (a+)+$", "decisions --grep=x", "decisions --last 2 --grep x"):
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("it runs")):
+            for typed in ("decisions --grep (a+)+$", "decisions --grep=x", "decisions --last 2 --grep x", "changed --since HEAD^{/((x{1,200}){1,200}){1,30}}", "changed --since=:/x",
+                          "changed --until HEAD^{/x}", "changed --since @{/x}", "changed --since 2030-03-04 10:20"):
                 self.assertEqual(self.say(typed), h.NO_PATTERN)
+        for typed in ("changed", "changed --since 2000-01-01", 'changed --since "2000-01-01 10:20"', '"changed" "--since=2000-01-01 10:20" --until HEAD', "changed --since HEAD^0",
+                      "changed --since HEAD~0"):
+            self.assertIn("from ", self.say(typed))
 
     def test_what_runs(self):
-        real, seen = subprocess.run, []
+        real, seen = subprocess.Popen, []
 
-        def run(command, **more):
+        def start(command, **more):
             seen.append((command, more))
             return real(command, **more)
-        with mock.patch("subprocess.run", run):
+        with mock.patch("subprocess.Popen", start):
             self.say("lock `rm x`; $(ls)")
         (command, more), = seen
         self.assertEqual(command[0], sys.executable)
         self.assertEqual(command[-9:], [TOOL, "--no-beside", "--root", self.garden, "find", "lock", "`rm", "x`;", "$(ls)"])
-        self.assertEqual((more["cwd"], more["timeout"], more.get("shell", False), more["env"]["GIT_NO_LAZY_FETCH"]), (TOP, 60, False, "1"))
+        self.assertEqual((more["cwd"], more.get("shell", False), more["env"]["GIT_NO_LAZY_FETCH"], more["env"]["GIT_ALLOW_PROTOCOL"]), (TOP, False, "1", "none"))
 
     def state(self):
         found = {}

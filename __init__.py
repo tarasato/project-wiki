@@ -1,9 +1,11 @@
 """Project Wiki in Hermes Agent: the command /project-wiki, which only reads, and the skills. No other agent reads this file.
 
 What is typed means the same as in Claude Code: hooks/tool.ts has the same rules, and tests/words.ts holds both to them."""
+import contextlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,7 @@ SECONDS = 60
 MOST_TYPED = 300
 AT_ONCE = threading.BoundedSemaphore(2)   # so many tools run at the same time, however many people ask
 PATIENCE = 5   # seconds that a question waits for its turn
+MOST_READ = 5000000   # bytes of what the tool printed: all of Hermes stands still while a pattern goes over them
 # A chat takes 4096 letters in one message (Telegram, WhatsApp), and what its formatting adds counts too. A longer answer comes in parts.
 PART = 3000
 
@@ -39,7 +42,8 @@ TOO_SLOW = "project-wiki: the tool took longer than %d seconds and was stopped."
 TOO_LONG = "That is too long: at most %d letters." % MOST_TYPED
 TOO_MANY = "project-wiki: other questions are being answered. Ask again in a moment."
 FAILED = "project-wiki: the tool failed on this. In a terminal it says why."
-NO_PATTERN = "--grep works only with the tool itself, in a terminal: there are patterns that keep it busy for hours."
+NO_PATTERN = ("Patterns work only with the tool itself, in a terminal: some take hours, or all of the memory. "
+              "`changed` takes a day (2030-03-04), a time in quotes (\"2030-03-04 10:20\") or the name of a commit.")
 NOT_KNOWN = "project-wiki: the tool answered in a form that this version does not know."
 
 # ---- what was typed
@@ -65,6 +69,14 @@ def arguments_of(typed):
     return words
 
 
+# What `changed` may get. Git takes a pattern for the name of a commit too, `HEAD^{/x}` or `:/x`.
+MOMENT = re.compile(r"(?:--(?:since|until)=)?(?:\d{4}-\d\d-\d\d(?: \d\d:\d\d)?|[\w./~^@+-]*)", re.ASCII)
+
+
+def has_pattern(args):
+    return any(word.split("=")[0] == "--grep" for word in args) or args[:1] == ["changed"] and not all(MOMENT.fullmatch(word) for word in args)
+
+
 def skill_meant(typed):
     """`init` or `update` when that is what was typed. Both write, so the command only says how they are started."""
     word = re.fullmatch(r"\s*(?:(init)(?:\s.*)?|(update)\s*)", typed, re.DOTALL)
@@ -81,7 +93,7 @@ HALVES = re.compile("[\ud800-\udfff]")
 SENDS = re.compile(r"media(?=:)|!(?=\[)|<(?=img)|\[\[(?=(?:as_document|audio_as_voice)\]\])|(?<![/:\w.])(?:~/|/|[A-Z]:[/\\])(?=[\w.-]\S*\.\w)", re.IGNORECASE)
 BREAK = "\u200b"
 # The folders in front of a name.
-FOLDERS = re.compile(r"(?<![\w.:/\\~-])(?:[A-Z]:)?[/\\]{1,2}(?=[^\s/\\])(?:[^/\\:,;'\"\n]+[/\\])+", re.IGNORECASE)
+FOLDERS = re.compile(r"(?<![\w.:/\\~-])(?:[A-Z]:|~)?[/\\]{1,2}(?=[^\s/\\])(?:[^/\\:,;'\"\n]+[/\\])+", re.IGNORECASE)
 
 
 def clean(text):
@@ -142,26 +154,47 @@ def top_of(folder):
     return top
 
 
+def stop(tool):
+    """Ends the tool with all that it started, if it still runs: a git that never ends would stay for ever."""
+    if tool.poll() is not None:
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if hasattr(os, "killpg"):
+            os.killpg(tool.pid, signal.SIGKILL)   # it was started as the head of a group
+        else:
+            ends = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+            subprocess.run([ends, "/F", "/T", "/PID", str(tool.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+    tool.kill()
+    tool.wait()
+
+
 def run(top, args):
     """(whether it went well, what the tool printed, its errors). It starts in the plugin's folder: Windows looks for a program in the current folder
-    first, and a file that lies in the project is never to be run. It reads this one repository, and git brings nothing for it from elsewhere."""
+    first, and a file that lies in the project is never to be run. It reads this one repository."""
     if not sys.executable:
         raise NoAnswer(NO_ANSWER)
     command = [sys.executable, "-I", "-B", "-X", "utf8", os.path.join(HERE, "tool", "wiki.py"), "--no-beside", "--root", top] + args
-    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
-    # Files and no pipes: a git that outlives a stopped tool would hold a pipe open, and Hermes would wait for it.
+    # No git takes a repository above this one for it, and none brings anything from elsewhere: the last word is for a git that does not know the one before it.
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.pathsep.join((os.path.dirname(top), top)), GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
+    # Files and no pipes: a pipe stays open as long as anything that the tool started has it, and Hermes would wait for it.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            code = subprocess.run(command, cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=SECONDS,
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
-        except subprocess.TimeoutExpired:
-            raise NoAnswer(TOO_SLOW) from None
+            tool = subprocess.Popen(command, cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, ValueError):
             raise NoAnswer(NO_ANSWER) from None
+        try:
+            code = tool.wait(SECONDS)
+        except subprocess.TimeoutExpired:
+            raise NoAnswer(TOO_SLOW) from None
+        finally:
+            stop(tool)
         said = []
         for file in (out, err):
             file.seek(0)
-            said.append(file.read().decode("utf-8", "replace"))
+            text = file.read(MOST_READ).decode("utf-8", "replace")
+            said.append(text + "\n\nThere is more, but no more than this is read." if file.read(1) else text)
     return code == 0, said[0], said[1]
 
 
@@ -173,13 +206,16 @@ def ask(top, args):
         good, out, err = run(top, args)
     finally:
         AT_ONCE.release()
-    if re.match(r"\S+: .*\bno wiki\b", err, re.IGNORECASE):
+    if re.match(r"\S+: no wiki in ", err):
         raise NoAnswer(NO_WIKI)
     if re.search(r"^Traceback \(most recent call last\):", err, re.MULTILINE):
         raise NoAnswer(FAILED)
     err = re.sub(r"\Athe wiki of .*/\r?\n", "", err)   # which repository of a workspace is meant is said to agents, who then work in it
     if not good:
-        err = FOLDERS.sub("", err.replace(HERE + os.sep, "").replace(top, os.path.basename(top) or top))
+        home = os.path.expanduser("~")
+        for folder, name in ((HERE + os.sep, ""), (top, os.path.basename(top) or top), (home, "~" if os.path.dirname(home) != home else home)):
+            err = err.replace(folder, name).replace(folder.replace(os.sep, "/"), name)   # git on Windows writes /
+        err = FOLDERS.sub("", err)
     return good, out, err
 
 
@@ -199,7 +235,7 @@ def reply(typed, folder):
     """The answer to /project-wiki with these words behind it, in a session with this folder."""
     if len(typed) > MOST_TYPED:
         return TOO_LONG
-    typed = clean(typed)
+    typed = clean(typed).replace(BREAK, "")   # it comes along when a path is copied from an answer
     page = re.search(r"(?:^|\s)--page[\s=]+(\d{1,4})\s*$", typed, re.ASCII)
     typed, number = (typed[:page.start()], int(page.group(1))) if page else (typed, 1)
     skill = skill_meant(typed)
@@ -208,7 +244,7 @@ def reply(typed, folder):
     args = arguments_of(typed)
     if args == "help":
         return HELP
-    if any(word.split("=")[0] == "--grep" for word in args):
+    if has_pattern(args):
         return NO_PATTERN
     try:
         top = top_of(folder)
