@@ -1,7 +1,7 @@
 {
   "name": "project-wiki",
   "displayName": "Project Wiki",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "The wiki of a project inside its own git repository: todos, research, designs, decisions and the log as Markdown pages, with lists made from them and a check before a push.",
   "author": { "name": "tarasato", "url": "https://github.com/tarasato" },
   "homepage": "https://github.com/tarasato/project-wiki",

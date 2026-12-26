@@ -1,0 +1,10 @@
+# For Hermes Agent. Claude Code reads .claude-plugin/plugin.json.
+manifest_version: 2
+name: project-wiki
+version: 1.1.0
+description: "The wiki of a project inside its own git repository: todos, research, designs, decisions and the log as Markdown pages, with lists made from them and a check before a push."
+author: tarasato
+license: MIT
+homepage: https://github.com/tarasato/project-wiki
+tags: [wiki, todo, research, decisions, git, markdown]
+requires_hermes: ">=0.23.1"

@@ -1,26 +1,24 @@
 # Project Wiki
 
-A plugin for Claude Code that keeps the wiki of a project inside the project's own git repository: todos and their progress, research, designs, decisions,
-the log and the plan are plain Markdown pages. The lists are made from the pages by a script, and a check stops a push whose pages do not say what the work
-says. It was made for projects in which several Claude Code agents work at once, and serves one person with one agent as well.
+A plugin for Claude Code, Codex and Hermes that keeps the wiki of a project inside the project's own git repository: todos and their progress, research,
+designs, decisions, the log and the plan are plain Markdown pages. The lists are made from the pages by a script, and a check stops a push whose pages do not
+say what the work says. It was made for projects in which several agents work at once, and serves one person with one agent as well. Any other agent works with
+the same pages through the project's own copy of the script.
 
 ## Install
 
-At the prompt of Claude Code in a terminal:
+| Agent | In a shell | Then, in your repository |
+|---|---|---|
+| Claude Code | `claude plugin install project-wiki --marketplace tarasato/project-wiki` | `/project-wiki:init` |
+| Codex | `codex plugin marketplace add tarasato/project-wiki`, then `codex plugin add project-wiki@project-wiki` | `$project-wiki:init` |
+| Hermes | `hermes plugins install tarasato/project-wiki --enable`; restart a Hermes that is running | `/project-wiki:init`; in a chat see [Hermes](#hermes) |
+| any other | clone this repository; in it `python3 tool/wiki.py --root /path/to/your/project init` | see [other agents](#other-agents) |
 
-```
-/plugin install project-wiki --marketplace tarasato/project-wiki
-```
-
-From a shell:
-
-```
-claude plugin install project-wiki --marketplace tarasato/project-wiki
-```
-
-Or in two steps: `/plugin marketplace add tarasato/project-wiki`, then `/plugin install project-wiki@project-wiki`.
+At the prompt of Claude Code it is `/plugin install project-wiki --marketplace tarasato/project-wiki`.
 
 ## The first five minutes
+
+In Claude Code; what is different elsewhere stands under [Codex](#codex) and [Hermes](#hermes).
 
 1. Open Claude Code in your repository and type `/project-wiki:init`. It looks at what is there, says what it would make, and asks what it cannot know. An
    existing `docs/` folder is used as it is; if it has an index file of its own, you are asked what becomes of it. The open items of an old `TODO.md` can
@@ -62,7 +60,7 @@ title: "A second lock for the garden door"
 | lists made from the pages, never edited | `TODO.md`, `docs/INDEX.md`, the `README.md` files in `wiki/` |
 | how a page is written, for people and agents | `wiki/HOWTO.md`; your own rules go below its marker |
 
-## The commands
+## The commands in Claude Code
 
 `/project-wiki` opens the pane at its first page, with words behind it at what they ask for. It works while Claude is working, too: the pane comes at once, the
 model is not asked and does not see it. It only reads. Where there is no pane (`claude -p`) the answer is text.
@@ -97,6 +95,29 @@ one, and its pages are committed there. If more than one has a wiki, the tool na
 tool: `python3 wiki/wiki.py --help` (on Windows `py -3` or `python`). Claude finds the wiki by a skill whose description is all that the plugin adds to a
 session's context until it is needed.
 
+## Codex
+
+- `$project-wiki:init` sets a wiki up, `$project-wiki:update` brings the project's copy of the tool along. Both start only when you name them.
+- There is no `/project-wiki` and no pane. Ask Codex what is open, or run `python3 wiki/wiki.py open`; `tree`, `find`, `show` and the others work the same way.
+- Codex shows its model the names of skills and not what they are for. Let `init` write its few lines into `AGENTS.md`: they are what leads Codex to the wiki.
+- Its sandbox lets the tool read and write the pages, and keeps `.git` closed: it asks you for each commit, and for the `pre-push` hook. Without the network `new` says
+  that the number it took may be taken.
+
+## Hermes
+
+- `/project-wiki` answers with text, in a terminal and in a chat such as Telegram, and takes the same words as in Claude Code: `/project-wiki 12`,
+  `/project-wiki garden lock`, `/project-wiki help`. A long answer comes in parts, and its last line says how to get the next one.
+- It reads the project in whose folder Hermes was started. In a chat that is the folder that `terminal.cwd` in Hermes' `config.yaml` names.
+- In a terminal `/project-wiki:init` and `/project-wiki:update` start the two skills. In a chat write to the agent: "Load the skill project-wiki:init and do
+  what it says."
+- **Whoever may write to your bot can read the pages with this command.** It changes nothing.
+
+## Other agents
+
+The tool, `wiki/wiki.py`, and the rules, `wiki/HOWTO.md`, are files of your project, so an agent needs no plugin to use them, only to be told: put the lines
+under "The wiki" in [skills/init/SKILL.md](skills/init/SKILL.md) into the file of instructions that it reads, mostly `AGENTS.md`. If Claude Code works there
+too, `CLAUDE.md` takes that file in with the line `@AGENTS.md`.
+
 ## Several agents at once
 
 A *lane* is one agent with a work tree of its own; the *lead* hands out the work; the *owner* decides. Each page has one writer at a time, named in its head,
@@ -129,23 +150,28 @@ under `DEFAULTS`.
 
 ## Update and uninstall
 
-`claude plugin update project-wiki@project-wiki` updates the plugin; `/project-wiki:update` then brings the project's copy of the tool and the how-to along.
-What you changed by hand, the tool or the how-to above its marker, is left and named.
+| | Update the plugin | Remove it |
+|---|---|---|
+| Claude Code | `claude plugin update project-wiki@project-wiki` | `claude plugin uninstall project-wiki@project-wiki` |
+| Codex | `codex plugin marketplace upgrade project-wiki` | `codex plugin remove project-wiki@project-wiki`, then `codex plugin marketplace remove project-wiki` |
+| Hermes | `hermes plugins update project-wiki` | `hermes plugins remove project-wiki` |
 
-`claude plugin uninstall project-wiki@project-wiki` removes the plugin. The pages stay, and so does the project's copy of the tool, which works without it. To
-remove the wiki too, delete its folder, the open list, the lines in `CLAUDE.md` and the `pre-push` hook.
+After an update the skill `update` brings the project's copy of the tool and the how-to along. What you changed by hand, the tool or the how-to above its
+marker, is left and named. Without the plugin the pages stay, and so does the project's copy of the tool, which works by itself. To remove the wiki too, delete
+its folder, the open list, the lines in `CLAUDE.md` or `AGENTS.md` and the `pre-push` hook.
 
 ## What it does not do
 
 - It is no issue tracker with accounts, assignments or notifications, and it does not talk to GitHub or any other service.
-- It does not write pages by itself: Claude or you write them. The check finds what is missing or contradicts, not what is untrue.
+- It does not write pages by itself: your agent or you write them. The check finds what is missing or contradicts, not what is untrue.
 - It commits and pushes nothing by itself, and has no web page; `/project-wiki` and the pane do not edit.
 
 **Who can read the pages:** whoever can read the repository. In a public one that is everybody, so keep secrets and private words out of them.
 
 ## What it needs
 
-- Claude Code. `/project-wiki` and the pane were made and tried with 2.1.352; older versions may not have them. The skills and the tool do not depend on them.
+- One of the agents, or none. Tried with Claude Code 2.1.352, whose older versions may not have `/project-wiki` and the pane, with Codex 0.180.0 and with
+  Hermes 0.23.1.
 - Python 3.9 or newer, nothing beside its standard library, and git. Linux, macOS or Windows.
 
 MIT license. Changes: [CHANGELOG.md](CHANGELOG.md).

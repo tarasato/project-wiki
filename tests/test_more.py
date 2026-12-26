@@ -582,6 +582,31 @@ class UpdateTest(Project):
         self.assertIn("wiki/wiki.py: not as version 0.9.0 was released", out)
         self.assertIn("wiki/HOWTO.md: changed by hand above its marker", out)
 
+    def test_from_every_version_that_was_released(self):
+        """Its own tool makes the wiki, as it lies in git under its tag; this one brings it along, and leaves a copy that somebody changed."""
+        plugin = os.path.dirname(TOOL)
+        for version in w.RELEASED:
+            for name in ("wiki.py", "HOWTO.md"):
+                run = subprocess.run(["git", "-C", plugin, "show", "v%s:tool/%s" % (version, name)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                if run.returncode:
+                    self.skipTest("no tag v%s here: a download or a clone without tags" % version)
+                self.write({"../%s/tool/%s" % (version, name): run.stdout.decode("utf-8")})
+            self.root = os.path.join(self.top, "from-" + version)
+            os.mkdir(self.root)
+            self.git("init", "-q")
+            run = subprocess.run([sys.executable, "-B", os.path.join(self.top, version, "tool", "wiki.py"), "--root", self.root, "init"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            old = self.read("wiki/wiki.py")
+            self.write({"wiki/wiki.py": old + "# mine\n"})
+            self.assertIn("wiki/wiki.py: not as version %s was released" % version, self.out("update", code=1))
+            self.assertEqual(self.read("wiki/wiki.py"), old + "# mine\n")
+            self.write({"wiki/wiki.py": old})
+            self.assertEqual(self.out("update"), "version %s: written: wiki/wiki.py\n" % w.VERSION)
+            self.assertIn("nothing to do", self.out("update"))
+            self.assertEqual(self.read("wiki/wiki.py"), w.plain_ends(w.read_file(os.path.join(TOOL, "wiki.py"))))
+            self.assertIn("<!-- project-wiki %s " % w.VERSION, self.read("wiki/HOWTO.md"))
+
     def test_never_to_an_older_version(self):
         self.start()
         self.write({"wiki/wiki.py": self.read("wiki/wiki.py").replace('VERSION = "%s"' % w.VERSION, 'VERSION = "99.0.0"')})
@@ -1223,8 +1248,33 @@ class ToolTest(unittest.TestCase):
     def test_its_version(self):
         run = subprocess.run([sys.executable, "-B", os.path.join(TOOL, "wiki.py"), "--version"], stdout=subprocess.PIPE)
         self.assertEqual(run.stdout.decode("utf-8").strip(), "project-wiki " + w.VERSION)
-        with open(os.path.join(os.path.dirname(TOOL), ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["version"], w.VERSION)
+
+    def of_the_plugin(self, *path):
+        return w.read_file(os.path.join(os.path.dirname(TOOL), *path))
+
+    def test_what_each_agent_reads_says_the_same(self):
+        """Claude Code, and the open format that Codex and others read; the two marketplace files name the same plugin at the top of the repository."""
+        claude, open_format = json.loads(self.of_the_plugin(".claude-plugin", "plugin.json")), json.loads(self.of_the_plugin("plugin.json"))
+        self.assertEqual(claude["version"], w.VERSION)
+        self.assertEqual(open_format.pop("$schema"), "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
+        self.assertEqual(open_format, {k: v for k, v in claude.items() if k != "displayName"})
+        for path in ((".claude-plugin", "marketplace.json"), (".agents", "plugins", "marketplace.json")):
+            market = json.loads(self.of_the_plugin(*path))
+            self.assertEqual((market["name"], [p["name"] for p in market["plugins"]]), (claude["name"], [claude["name"]]))
+            source = market["plugins"][0]["source"]
+            self.assertEqual(source if isinstance(source, str) else source["path"], "./")
+
+    def test_the_skills_serve_every_agent(self):
+        """The variable that only Claude Code fills in stands once, beside where the tool lies without it; what one agent is told not to start, the other is too."""
+        skills = os.path.join(os.path.dirname(TOOL), "skills")
+        for name in sorted(os.listdir(skills)):
+            text = self.of_the_plugin("skills", name, "SKILL.md")
+            self.assertEqual(text.count("${CLAUDE_PLUGIN_ROOT}"), 1, name)
+            self.assertIn("**TOOL** stands for this file: `${CLAUDE_PLUGIN_ROOT}/tool/wiki.py`", text)
+            self.assertIn("For `/x/skills/%s/SKILL.md` that is\n`/x/tool/wiki.py`" % name, text)
+            path = os.path.join(skills, name, "agents", "openai.yaml")
+            is_told = os.path.isfile(path) and "\npolicy:\n  allow_implicit_invocation: false\n" in w.read_file(path)
+            self.assertEqual("\ndisable-model-invocation: true\n" in text, is_told, name)
 
     def test_the_how_to_has_only_the_names_that_are_filled_in(self):
         text = w.read_file(os.path.join(TOOL, "HOWTO.md"))

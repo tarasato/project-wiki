@@ -4,6 +4,7 @@ import type { MockClock } from 'claude-code/testing'
 
 import { clean, fit, runsOf, shorten, width } from './text'
 import { argumentsOf, NO_WIKI, skillMeant } from './tool'
+import { WORDS } from '../tests/words'
 
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 
@@ -92,19 +93,10 @@ const paneAt = (bodyColumns: number, placement: 'dock' | 'widget' = 'dock') =>
 const turn = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
 
 describe('what is typed', () => {
+  // The same table holds the command in Hermes to the same rules: tests/test_hermes.py.
   test('becomes a list of arguments, and only a command that reads is passed on', async () => {
-    expect(argumentsOf('')).toEqual([])
-    expect(argumentsOf('12')).toEqual(['show', '12'])
-    expect(argumentsOf('#12/3')).toEqual(['show', '12/3'])
-    expect(argumentsOf('12 --head')).toEqual(['show', '12', '--head'])
-    expect(argumentsOf('find lock')).toEqual(['find', 'lock'])
-    expect(argumentsOf('garden "door lock"')).toEqual(['find', 'garden', 'door lock'])
-    expect(argumentsOf('open')).toEqual(['open'])
-    expect(argumentsOf('open the door')).toEqual(['find', 'open', 'the', 'door'])
-    expect(argumentsOf('changed --since 2030-03-03')).toEqual(['changed', '--since', '2030-03-03'])
-    for (const writes of ['set', 'new', 'pin', 'update', 'decide', 'log', 'doc']) expect(argumentsOf(`${writes} 12`)).toEqual(['find', writes, '12'])
-    expect(argumentsOf('--root / open')).toBe('help')
-    expect(argumentsOf('$(rm x); ls')).toEqual(['find', '$(rm', 'x);', 'ls'])
+    for (const [words, args] of WORDS.arguments) expect([words, argumentsOf(words)]).toEqual([words, args])
+    for (const [words, skill] of WORDS.skills) expect([words, skillMeant(words)]).toEqual([words, skill === null ? undefined : expect.stringMatching(`: /project-wiki:${skill}$`)])
   })
 })
 

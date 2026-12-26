@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # with the tags: a test takes the tool of an older version from there
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -32,3 +33,29 @@ jobs:
           git --version
       - name: Run them
         run: python -B tests/${{ matrix.tests }}.py -v
+      - name: The command in Hermes, without Hermes
+        if: matrix.tests == 'test_more'
+        run: python -B tests/test_hermes.py -v
+
+  codex:
+    name: the real Codex takes the plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install -g @openai/codex@0.180.0
+      - name: Install the plugin from this checkout, without a login
+        run: |
+          mkdir "$RUNNER_TEMP/codex"
+          echo "CODEX_HOME=$RUNNER_TEMP/codex" >> "$GITHUB_ENV"
+          export CODEX_HOME="$RUNNER_TEMP/codex"
+          codex plugin marketplace add "$PWD"
+          codex plugin add project-wiki@project-wiki
+          codex plugin list
+      - name: The model is told of the skill for pages, and not of the two that only a person starts
+        run: |
+          codex debug prompt-input "hello" > "$RUNNER_TEMP/prompt.json"
+          grep -F 'project-wiki:pages: ' "$RUNNER_TEMP/prompt.json"
+          ! grep -E 'project-wiki:(init|update): ' "$RUNNER_TEMP/prompt.json"
