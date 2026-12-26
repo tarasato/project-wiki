@@ -3339,10 +3339,11 @@ def marker_line(text):
 def lies_there(root, path):
     """What lies at `path`, by the name it has there, or None. Some systems take INDEX.md and index.md for one file, and a clone may come to such a one."""
     folder, name = os.path.split(os.path.join(root, path))
-    if os.path.lexists(os.path.join(folder, name)):
-        return path
-    same = [n for n in (os.listdir(folder) if os.path.isdir(folder) else []) if n.lower() == name.lower()]
-    return posixpath.join(posixpath.dirname(path), same[0]) if same else None
+    names = os.listdir(folder) if os.path.isdir(folder) else []
+    there = name if name in names else next((n for n in names if n.lower() == name.lower()), "")
+    if not there and os.path.lexists(os.path.join(folder, name)):   # the same letters in another written form
+        there = name
+    return posixpath.join(posixpath.dirname(path), there) if there else None
 
 
 def init(root, args):

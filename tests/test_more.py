@@ -218,6 +218,8 @@ class InitTest(Project):
         """Some systems take them for one."""
         self.git("init", "-q")
         self.write({"Wiki/notes.txt": "mine\n", "Docs/doors.md": "# Doors\n"})
+        with mock.patch.object(w.os.path, "lexists", return_value=True):   # as there: yes to either name
+            self.assertEqual((w.lies_there(self.root, "wiki"), w.lies_there(self.root, "Docs/DOORS.md")), ("Wiki", "Docs/doors.md"))
         self.assertIn("Wiki is there already: nothing written; --folder takes another name", self.refused("init"))
         self.out("init", "--folder", "notes")
         self.assertIn("[Docs/doors.md](doors.md)", self.read("Docs/INDEX.md"))
