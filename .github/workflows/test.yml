@@ -1,0 +1,36 @@
+# Started by hand only: Actions tab, "tests", Run workflow. It never runs by itself.
+name: tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.9", "3.14"]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Show the versions
+        run: |
+          python --version
+          git --version
+      - name: Tests of the tool
+        run: python -B tests/test_wiki.py
+      - name: Tests of what is new
+        run: python -B tests/test_more.py

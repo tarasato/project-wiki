@@ -1,0 +1,12 @@
+{
+  "name": "project-wiki",
+  "description": "One plugin: the wiki of a project inside its own git repository.",
+  "owner": { "name": "tarasato" },
+  "plugins": [
+    {
+      "name": "project-wiki",
+      "source": "./",
+      "description": "The wiki of a project inside its own git repository: todos, research, designs, decisions and the log as Markdown pages."
+    }
+  ]
+}
