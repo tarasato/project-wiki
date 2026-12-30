@@ -80,10 +80,10 @@ sys.dont_write_bytecode = True   # no __pycache__ beside this file: it would sta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ME = os.path.basename(__file__)
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 # {version: the first 12 digits of the sha256 of its file} of every older version: `update` knows by it whether a copy was changed by hand. At a release write
 # in what this prints for the version before: git show v1.0.0:tool/wiki.py | sha256sum | cut -c1-12
-RELEASED = {"1.0.0": "6fe08de6d4ef"}
+RELEASED = {"1.0.0": "6fe08de6d4ef", "1.1.0": "4d86b4956c1b"}
 
 KEYS = ("status", "lane", "id", "note", "title", "waits_for", "asked", "binds", "parked", "owed", "part", "reading", "layout")
 STRINGS = ("note", "title", "asked", "parked", "owed")

@@ -165,10 +165,14 @@ under `DEFAULTS`.
 
 | | Update the plugin | Remove it |
 |---|---|---|
-| Claude Code | `claude plugin update project-wiki@project-wiki` | `claude plugin uninstall project-wiki@project-wiki` |
+| Claude Code | `claude plugin marketplace update project-wiki && claude plugin update project-wiki@project-wiki` | `claude plugin uninstall project-wiki@project-wiki` |
 | Codex | `codex plugin marketplace upgrade project-wiki` | `codex plugin remove project-wiki@project-wiki`, then `codex plugin marketplace remove project-wiki` |
 | Hermes | type `/plugins update` in Hermes; it updates all your plugins | `hermes plugins remove project-wiki` |
 | any other | in the clone `git pull`, then `python3 tool/wiki.py --root /path/to/your/project update` | delete the clone |
+
+Claude Code says once a day, when a session starts, that a newer version is out. For that the plugin reads one public file of this repository on GitHub, once a
+day, and sends nothing about you or your project. `NO_PLUGIN_UPDATE_CHECK=1` turns it off, for all my plugins. Nothing is installed by itself. In any agent
+`python3 tool/updates.py check` asks at once, and `update` in its place installs. Hermes looks for itself: `hermes plugins check-updates`.
 
 After an update the skill `update` brings the project's copy of the tool and the how-to along. What you changed by hand, the tool or the how-to above its
 marker, is left and named. Without the plugin the pages stay, and so does the project's copy of the tool, which works by itself. To remove the wiki too, delete
@@ -176,7 +180,8 @@ its folder, the open list, the lines in `CLAUDE.md` or `AGENTS.md` and the `pre-
 
 ## What it does not do
 
-- It is no issue tracker with accounts, assignments or notifications, and it does not talk to GitHub or any other service.
+- It is no issue tracker with accounts, assignments or notifications, and it sends nothing to GitHub or any other service. Once a day it
+  reads there whether the plugin has a newer version; the tool in your project does not.
 - It does not write pages by itself: your agent or you write them. The check finds what is missing or contradicts, not what is untrue.
 - It commits and pushes nothing by itself, and has no web page; `/project-wiki` and the pane do not edit.
 

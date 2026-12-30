@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 (2026-12-31)
+
+- Claude Code says once a day, when a session starts, that a newer version is out, and how to get it. `NO_PLUGIN_UPDATE_CHECK=1` turns that off.
+- `tool/updates.py check` and `update` do it at once, for the agent that installed the plugin.
+- Mended: `claude plugin update` alone found nothing new, because it only looks at the copy of the marketplace on the computer. The README and the skill now
+  refresh that first.
+
 ## 1.1.0 (2026-12-27)
 
 - It installs in Codex and in Hermes too, with the same skills, tool and pages: `plugin.json` in the open format, `.agents/plugins/marketplace.json` and

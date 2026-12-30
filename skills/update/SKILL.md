@@ -31,6 +31,6 @@ that path, your agent did not fill it in: the file then lies two folders above t
 
 If the tool says that the project is newer than the plugin, the plugin is what is old. In a shell, then a new session:
 
-- Claude Code: `claude plugin update project-wiki@project-wiki`
+- Claude Code: `claude plugin marketplace update project-wiki && claude plugin update project-wiki@project-wiki`
 - Codex: `codex plugin marketplace upgrade project-wiki`, which brings the installed plugin along
 - Hermes: `hermes plugins update project-wiki`
